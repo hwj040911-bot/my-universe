@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#2f6f73">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="我的小宇宙">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <title>个人生活仪表盘</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="app-header">
+    <div>
+      <p class="eyebrow">Personal Dashboard</p>
+      <h1>个人生活仪表盘</h1>
+      <p id="todayText" class="subtle-text">今天也稳稳推进一点点。</p>
+    </div>
+
+    <div class="header-actions">
+      <button id="installApp" class="secondary-button install-button" type="button">安装应用</button>
+      <button id="themeToggle" class="icon-button" type="button" title="切换深色/浅色模式">
+        <span id="themeIcon">🌙</span>
+        <span id="themeLabel">深色</span>
+      </button>
+    </div>
+  </header>
+
+  <p id="iosInstallHint" class="install-hint">点击浏览器分享按钮，然后选择添加到主屏幕。</p>
+  <div id="updateNotice" class="update-notice">
+    <span>发现新版本</span>
+    <button id="applyUpdate" type="button">立即更新</button>
+  </div>
+
+  <div id="firstUseNotice" class="first-use-notice" role="dialog" aria-labelledby="firstUseTitle">
+    <div class="first-use-card">
+      <h2 id="firstUseTitle">首次使用说明</h2>
+      <p>你的数据默认保存在当前浏览器中。建议定期在“数据管理”中导出 JSON 备份。</p>
+      <p>更换浏览器、电脑或网站地址前，请先导出数据，再在新位置导入恢复。</p>
+      <p class="subtle-text">以后可以在“工作台设置”中重新查看这份说明。</p>
+      <button id="closeFirstUseNotice" type="button">我知道了</button>
+    </div>
+  </div>
+
+  <nav class="module-nav" aria-label="模块快速导航">
+    <div id="moduleNavList" class="module-nav-list"></div>
+    <button id="openWorkspaceSettings" type="button" class="secondary-button">工作台设置</button>
+  </nav>
+
+  <main class="dashboard-grid">
+    <section id="workspaceSettingsPanel" class="panel workspace-settings-panel">
+      <div class="panel-title-row">
+        <div>
+          <p class="section-kicker">Workspace</p>
+          <h2>工作台设置</h2>
+        </div>
+      </div>
+      <p class="subtle-text">调整模块显示、折叠和顺序。这里只改变界面布局，不会删除任何记录。</p>
+      <div id="workspaceSettingsList" class="workspace-settings-list"></div>
+      <button id="showFirstUseNotice" type="button" class="secondary-button">查看首次使用说明</button>
+      <button id="resetLayoutSettings" type="button" class="secondary-button">恢复默认布局</button>
+    </section>
+
+    <section class="panel todo-panel">
+      <div class="panel-title-row">
+        <div>
+          <p class="section-kicker">Tasks</p>
+          <h2>今日待办</h2>
+        </div>
+        <span id="todoCount" class="count-pill">0 项</span>
+      </div>
+
+      <form id="todoForm" class="input-row">
+        <input id="todoInput" type="text" placeholder="添加一件今天要做的事" autocomplete="off">
+        <button type="submit">添加</button>
+      </form>
+
+      <ul id="todoList" class="todo-list"></ul>
+    </section>
+
+    <section class="panel timer-panel">
+      <p class="section-kicker">Focus</p>
+      <h2>番茄钟</h2>
+
+      <div class="timer-face">
+        <span id="timerMode">专注中</span>
+        <strong id="timerDisplay">25:00</strong>
+      </div>
+
+      <div class="timer-controls">
+        <button id="startTimer" type="button">开始</button>
+        <button id="pauseTimer" type="button" class="secondary-button">暂停</button>
+        <button id="resetTimer" type="button" class="secondary-button">重置</button>
+      </div>
+
+      <div class="timer-settings">
+        <button id="focusMode" type="button" class="mode-button active">25 分钟专注</button>
+        <button id="breakMode" type="button" class="mode-button">5 分钟休息</button>
+      </div>
+    </section>
+
+    <section class="panel notes-panel">
+      <p class="section-kicker">Notes</p>
+      <h2>快速便签</h2>
+      <textarea id="quickNote" placeholder="随手记下灵感、购物清单或今日提醒。"></textarea>
+      <p id="noteStatus" class="save-status">便签会自动保存</p>
+    </section>
+
+    <section class="panel countdown-panel">
+      <p class="section-kicker">Countdown</p>
+      <h2>日期倒计时</h2>
+
+      <form id="countdownForm" class="countdown-form">
+        <label>
+          目标名称
+          <input id="eventName" type="text" placeholder="例如：旅行、考试、生日">
+        </label>
+        <label>
+          目标日期
+          <input id="eventDate" type="date">
+        </label>
+        <button type="submit">保存倒计时</button>
+      </form>
+
+      <div class="countdown-result">
+        <span id="countdownName">还没有设置目标</span>
+        <strong id="countdownDays">--</strong>
+        <span id="countdownHint">选择一个未来日期开始倒计时</span>
+      </div>
+    </section>
+
+    <section class="panel habits-panel">
+      <div class="panel-title-row">
+        <div>
+          <p class="section-kicker">Habits</p>
+          <h2>习惯打卡</h2>
+        </div>
+        <span id="habitToday" class="count-pill">今日</span>
+      </div>
+
+      <form id="habitForm" class="input-row">
+        <input id="habitInput" type="text" placeholder="添加一个习惯，例如喝水、运动、阅读" autocomplete="off">
+        <button type="submit">添加</button>
+      </form>
+
+      <ul id="habitList" class="habit-list"></ul>
+    </section>
+
+    <section class="panel review-panel">
+      <div class="panel-title-row">
+        <div>
+          <p class="section-kicker">Review</p>
+          <h2>今日复盘</h2>
+        </div>
+        <span id="reviewToday" class="count-pill">今日</span>
+      </div>
+
+      <form id="reviewForm" class="review-form">
+        <div class="review-field">
+          <span>今日心情</span>
+          <div id="moodButtons" class="mood-buttons">
+            <button type="button" class="mood-button" data-mood="1">😞</button>
+            <button type="button" class="mood-button" data-mood="2">😐</button>
+            <button type="button" class="mood-button" data-mood="3">🙂</button>
+            <button type="button" class="mood-button" data-mood="4">😊</button>
+            <button type="button" class="mood-button" data-mood="5">😄</button>
+          </div>
+        </div>
+
+        <label class="review-field">
+          今日完成得最好的一件事
+          <input id="reviewBest" type="text" maxlength="80" placeholder="例如：完成了重要任务">
+        </label>
+        <label class="review-field">
+          今天遇到的问题
+          <textarea id="reviewProblem" maxlength="160" placeholder="记录卡住的地方或需要改进的点"></textarea>
+        </label>
+        <label class="review-field">
+          今日的一句话总结
+          <input id="reviewSummary" type="text" maxlength="100" placeholder="给今天留一句话">
+        </label>
+        <label class="review-field">
+          明天最重要的一件事
+          <input id="reviewTomorrow" type="text" maxlength="80" placeholder="明天优先做什么">
+        </label>
+
+        <button type="submit">保存今日复盘</button>
+        <p id="reviewStatus" class="save-status">每天只保存一条复盘，可随时修改。</p>
+      </form>
+
+      <div class="mood-week">
+        <h3>最近 7 天心情</h3>
+        <div id="moodWeekList" class="mood-week-list"></div>
+      </div>
+    </section>
+
+    <section class="panel weekly-panel">
+      <div class="panel-title-row">
+        <div>
+          <p class="section-kicker">Weekly</p>
+          <h2>本周概览</h2>
+        </div>
+        <span id="weeklyRange" class="count-pill">最近 7 天</span>
+      </div>
+
+      <div class="weekly-totals">
+        <div>
+          <span>完成待办</span>
+          <strong id="weeklyTodoTotal">0</strong>
+        </div>
+        <div>
+          <span>番茄钟</span>
+          <strong id="weeklyPomodoroTotal">0</strong>
+        </div>
+        <div>
+          <span>习惯打卡</span>
+          <strong id="weeklyHabitTotal">0</strong>
+        </div>
+      </div>
+
+      <div id="weeklyChart" class="weekly-chart"></div>
+      <p id="weeklyEmpty" class="weekly-empty">最近 7 天还没有完成记录，完成待办、结束番茄钟或打卡习惯后，这里会自动更新。</p>
+    </section>
+
+    <section class="panel calendar-panel">
+      <div class="panel-title-row">
+        <div>
+          <p class="section-kicker">Calendar</p>
+          <h2>日历与历史记录</h2>
+        </div>
+        <div class="calendar-actions">
+          <button id="prevMonth" type="button" class="secondary-button">上月</button>
+          <button id="todayMonth" type="button">今天</button>
+          <button id="nextMonth" type="button" class="secondary-button">下月</button>
+        </div>
+      </div>
+
+      <h3 id="calendarTitle" class="calendar-title">本月</h3>
+      <div class="calendar-weekdays">
+        <span>一</span>
+        <span>二</span>
+        <span>三</span>
+        <span>四</span>
+        <span>五</span>
+        <span>六</span>
+        <span>日</span>
+      </div>
+      <div id="calendarGrid" class="calendar-grid"></div>
+
+      <div class="day-detail">
+        <h3 id="selectedDateTitle">请选择日期</h3>
+        <div id="dayDetailContent" class="day-detail-content"></div>
+      </div>
+    </section>
+
+    <section class="panel monthly-panel">
+      <div class="panel-title-row">
+        <div>
+          <p class="section-kicker">Monthly</p>
+          <h2>月度总结</h2>
+        </div>
+        <div class="monthly-actions">
+          <button id="prevSummaryMonth" type="button" class="secondary-button">上月</button>
+          <button id="currentSummaryMonth" type="button">本月</button>
+          <button id="nextSummaryMonth" type="button" class="secondary-button">下月</button>
+        </div>
+      </div>
+
+      <h3 id="monthlyTitle" class="calendar-title">本月</h3>
+      <div id="monthlyStats" class="monthly-stats"></div>
+      <p id="monthlyEmpty" class="weekly-empty">这个月还没有历史记录，完成待办、番茄钟、习惯打卡或复盘后会自动生成总结。</p>
+
+      <div id="monthlyChart" class="monthly-chart"></div>
+
+      <div class="monthly-summary-box">
+        <h3>月度文字总结</h3>
+        <p id="monthlySummaryText" class="monthly-summary-text"></p>
+        <button id="copyMonthlySummary" type="button" class="secondary-button">复制月度总结</button>
+        <span id="monthlyCopyStatus" class="save-status"></span>
+      </div>
+
+      <div class="monthly-review-list">
+        <h3>本月一句话总结</h3>
+        <div id="monthlyReviewList"></div>
+      </div>
+    </section>
+
+    <section class="panel data-panel">
+      <p class="section-kicker">Data</p>
+      <h2>数据管理</h2>
+      <p class="subtle-text">导出备份当前数据，也可以从以前导出的 JSON 文件恢复。</p>
+
+      <div class="data-actions">
+        <button id="exportData" type="button">导出数据</button>
+        <button id="importData" type="button" class="secondary-button">导入数据</button>
+        <button id="clearData" type="button" class="danger-button">清空全部数据</button>
+      </div>
+
+      <input id="importFile" class="file-input" type="file" accept="application/json,.json">
+
+      <div class="data-summary">
+        <span id="dataSummary">暂无番茄钟记录</span>
+      </div>
+
+      <div class="privacy-note">
+        <h3>隐私与数据说明</h3>
+        <ul>
+          <li>当前应用不需要账号。</li>
+          <li>不会主动上传待办、便签、习惯或复盘。</li>
+          <li>数据保存在当前浏览器的 localStorage。</li>
+          <li>清除浏览器数据可能导致记录丢失。</li>
+          <li>建议定期导出 JSON 备份。</li>
+          <li>Service Worker 只缓存应用文件，不缓存用户业务数据。</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <footer class="app-footer">
+    我的小宇宙 v1.4
+  </footer>
+
+  <button id="backToTop" class="back-to-top" type="button" aria-label="返回顶部">返回顶部</button>
+
+  <script src="script.js"></script>
+</body>
+</html>
