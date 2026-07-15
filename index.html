@@ -100,6 +100,25 @@
         <button id="focusMode" type="button" class="mode-button active">25 分钟专注</button>
         <button id="breakMode" type="button" class="mode-button">5 分钟休息</button>
       </div>
+
+      <div class="strict-focus-settings">
+        <label class="strict-toggle">
+          <input id="strictModeToggle" type="checkbox">
+          <span>严格专注模式</span>
+        </label>
+        <label>
+          当前任务
+          <input id="strictTaskInput" type="text" maxlength="40" placeholder="例如：写报告、背单词">
+        </label>
+        <label>
+          离开规则
+          <select id="strictRuleSelect">
+            <option value="record">仅记录中断，计时继续</option>
+            <option value="fail">离开超过 10 秒，本轮标记为失败</option>
+          </select>
+        </label>
+        <p class="subtle-text">严格模式只锁定网页内操作，不会系统级锁定手机或电脑。</p>
+      </div>
     </section>
 
     <section class="panel notes-panel">
@@ -319,8 +338,24 @@
     </section>
   </main>
 
+  <div id="strictFocusOverlay" class="strict-focus-overlay" hidden>
+    <div class="strict-focus-card" role="dialog" aria-labelledby="strictFocusTitle" aria-modal="true">
+      <p class="section-kicker">Strict Focus</p>
+      <h2 id="strictFocusTitle">严格专注中</h2>
+      <strong id="strictOverlayTime" class="strict-overlay-time">25:00</strong>
+      <div class="strict-overlay-info">
+        <span>当前任务：<b id="strictOverlayTask">专注</b></span>
+        <span>结束时间：<b id="strictOverlayEnd">--:--</b></span>
+        <span>离开次数：<b id="strictOverlayInterruptions">0</b></span>
+        <span>累计离开：<b id="strictOverlayAway">0 秒</b></span>
+      </div>
+      <p id="strictOverlayStatus" class="strict-overlay-status">请留在当前页面直到本轮结束。</p>
+      <button id="strictEndHoldButton" class="danger-button strict-hold-button" type="button" aria-label="长按三秒提前结束严格专注">长按 3 秒提前结束</button>
+    </div>
+  </div>
+
   <footer class="app-footer">
-    我的小宇宙 v1.4
+    我的小宇宙 v1.5
   </footer>
 
   <button id="backToTop" class="back-to-top" type="button" aria-label="返回顶部">返回顶部</button>

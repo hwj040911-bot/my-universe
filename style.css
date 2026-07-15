@@ -448,6 +448,99 @@ h2 {
   margin-top: 12px;
 }
 
+.strict-focus-settings {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.strict-focus-settings label {
+  display: grid;
+  gap: 8px;
+  color: var(--muted);
+}
+
+.strict-toggle {
+  display: flex !important;
+  grid-template-columns: none;
+  align-items: center;
+  gap: 10px;
+  color: var(--text) !important;
+}
+
+.strict-toggle input {
+  width: 18px;
+  height: 18px;
+}
+
+.strict-focus-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: max(20px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+  color: var(--text);
+  background: color-mix(in srgb, var(--bg) 92%, #000000 8%);
+}
+
+.strict-focus-overlay[hidden] {
+  display: none;
+}
+
+body.strict-focus-active .module-nav,
+body.strict-focus-active .back-to-top {
+  display: none;
+}
+
+.strict-focus-card {
+  display: grid;
+  gap: 18px;
+  width: min(620px, 100%);
+  padding: 28px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  text-align: center;
+}
+
+.strict-focus-card h2 {
+  margin: 0;
+}
+
+.strict-overlay-time {
+  font-size: clamp(56px, 16vw, 108px);
+  line-height: 1;
+}
+
+.strict-overlay-info {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  text-align: left;
+}
+
+.strict-overlay-info span {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--soft);
+}
+
+.strict-overlay-status {
+  margin: 0;
+  color: var(--muted);
+}
+
+.strict-hold-button {
+  width: 100%;
+}
+
 .notes-panel textarea {
   min-height: 230px;
   margin-top: 18px;
@@ -1076,6 +1169,14 @@ h2 {
   }
 
   .summary-row {
+    grid-template-columns: 1fr;
+  }
+
+  .strict-focus-card {
+    padding: 22px;
+  }
+
+  .strict-overlay-info {
     grid-template-columns: 1fr;
   }
 

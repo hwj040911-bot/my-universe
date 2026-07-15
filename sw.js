@@ -1,4 +1,4 @@
-const CACHE_NAME = "my-universe-cache-v1-4-release";
+const CACHE_NAME = "my-universe-cache-v1-5";
 const CORE_ASSETS = [
   "./",
   "./index.html",

@@ -7,6 +7,8 @@ const STORAGE_KEYS = {
   countdown: "lifeDashboardCountdown",
   theme: "lifeDashboardTheme",
   pomodoroRecords: "lifeDashboardPomodoroRecords",
+  strictPomodoroSession: "lifeDashboardStrictPomodoroSession",
+  notificationAsked: "lifeDashboardNotificationAsked",
   habits: "lifeDashboardHabits",
   weeklyStats: "lifeDashboardWeeklyStats",
   dailyHistory: "lifeDashboardDailyHistory",
@@ -54,6 +56,17 @@ const pauseTimer = document.querySelector("#pauseTimer");
 const resetTimer = document.querySelector("#resetTimer");
 const focusMode = document.querySelector("#focusMode");
 const breakMode = document.querySelector("#breakMode");
+const strictModeToggle = document.querySelector("#strictModeToggle");
+const strictTaskInput = document.querySelector("#strictTaskInput");
+const strictRuleSelect = document.querySelector("#strictRuleSelect");
+const strictFocusOverlay = document.querySelector("#strictFocusOverlay");
+const strictOverlayTime = document.querySelector("#strictOverlayTime");
+const strictOverlayTask = document.querySelector("#strictOverlayTask");
+const strictOverlayEnd = document.querySelector("#strictOverlayEnd");
+const strictOverlayInterruptions = document.querySelector("#strictOverlayInterruptions");
+const strictOverlayAway = document.querySelector("#strictOverlayAway");
+const strictOverlayStatus = document.querySelector("#strictOverlayStatus");
+const strictEndHoldButton = document.querySelector("#strictEndHoldButton");
 const quickNote = document.querySelector("#quickNote");
 const noteStatus = document.querySelector("#noteStatus");
 const countdownForm = document.querySelector("#countdownForm");
@@ -131,6 +144,12 @@ let noteSaveTimer = null;
 let deferredInstallPrompt = null;
 let waitingServiceWorker = null;
 let hasReloadedForUpdate = false;
+let strictSession = null;
+let wakeLock = null;
+let strictHoldTimer = null;
+let strictHoldStartedAt = 0;
+const STRICT_FAIL_AFTER_MS = 10000;
+const STRICT_HOLD_MS = 3000;
 
 // 页面加载完成后恢复保存的数据
 initDashboard();
@@ -150,6 +169,7 @@ function initDashboard() {
   renderMonthlySummary();
   loadLayoutSettings();
   setupPwaFeatures();
+  restoreStrictSession();
   updateTimerDisplay();
   bindEvents();
 }
@@ -194,6 +214,12 @@ function bindEvents() {
   resetLayoutSettings.addEventListener("click", resetLayoutToDefault);
   backToTop.addEventListener("click", scrollToTop);
   window.addEventListener("scroll", handleWindowScroll);
+  document.addEventListener("visibilitychange", handleStrictVisibilityChange);
+  window.addEventListener("beforeunload", handleStrictBeforeUnload);
+  strictEndHoldButton.addEventListener("pointerdown", startStrictEndHold);
+  strictEndHoldButton.addEventListener("pointerup", cancelStrictEndHold);
+  strictEndHoldButton.addEventListener("pointerleave", cancelStrictEndHold);
+  strictEndHoldButton.addEventListener("pointercancel", cancelStrictEndHold);
 }
 
 function setupPwaFeatures() {
@@ -740,6 +766,11 @@ function renderTodos() {
 }
 
 function startPomodoro() {
+  if (strictModeToggle.checked && currentTimerMode === "focus") {
+    startStrictPomodoro();
+    return;
+  }
+
   if (timerInterval) {
     return;
   }
@@ -758,17 +789,29 @@ function startPomodoro() {
 }
 
 function pausePomodoro() {
+  if (strictSession) {
+    return;
+  }
+
   clearInterval(timerInterval);
   timerInterval = null;
 }
 
 function resetPomodoro() {
+  if (strictSession) {
+    return;
+  }
+
   pausePomodoro();
   timerSeconds = timerTotalSeconds;
   updateTimerDisplay();
 }
 
 function switchTimerMode(mode) {
+  if (strictSession) {
+    return;
+  }
+
   pausePomodoro();
   currentTimerMode = mode;
   timerTotalSeconds = mode === "focus" ? 25 * 60 : 5 * 60;
@@ -784,6 +827,371 @@ function updateTimerDisplay() {
   const minutes = Math.floor(timerSeconds / 60).toString().padStart(2, "0");
   const seconds = (timerSeconds % 60).toString().padStart(2, "0");
   timerDisplay.textContent = `${minutes}:${seconds}`;
+  if (strictSession) {
+    strictOverlayTime.textContent = timerDisplay.textContent;
+  }
+}
+
+function startStrictPomodoro() {
+  if (timerInterval || strictSession) {
+    return;
+  }
+
+  const confirmed = confirm("严格专注期间将锁定应用内操作，但你仍可以通过系统操作退出应用。");
+  if (!confirmed) {
+    return;
+  }
+
+  const startedAt = Date.now();
+  const endAt = startedAt + timerTotalSeconds * 1000;
+
+  strictSession = {
+    id: Date.now(),
+    mode: currentTimerMode,
+    task: limitText(strictTaskInput.value, 40) || "专注",
+    rule: strictRuleSelect.value === "fail" ? "fail" : "record",
+    startedAt,
+    endAt,
+    totalSeconds: timerTotalSeconds,
+    interruptionCount: 0,
+    interruptionDuration: 0,
+    hiddenAt: null,
+    failed: false,
+    recorded: false
+  };
+
+  saveStrictSession();
+  showStrictOverlay();
+  requestStrictFullscreen();
+  requestWakeLock();
+  requestNotificationPermissionOnce();
+  updateStrictTimerFromEndAt();
+  timerInterval = setInterval(updateStrictTimerFromEndAt, 1000);
+}
+
+function restoreStrictSession() {
+  const savedSession = getJsonFromStorage(STORAGE_KEYS.strictPomodoroSession, null);
+  if (!savedSession || typeof savedSession !== "object" || savedSession.recorded) {
+    localStorage.removeItem(STORAGE_KEYS.strictPomodoroSession);
+    return;
+  }
+
+  const endAt = Number(savedSession.endAt);
+  const startedAt = Number(savedSession.startedAt);
+  if (!Number.isFinite(endAt) || !Number.isFinite(startedAt) || endAt <= startedAt) {
+    localStorage.removeItem(STORAGE_KEYS.strictPomodoroSession);
+    return;
+  }
+
+  strictSession = {
+    id: Number(savedSession.id) || Date.now(),
+    mode: savedSession.mode === "break" ? "break" : "focus",
+    task: limitText(savedSession.task, 40) || "专注",
+    rule: savedSession.rule === "fail" ? "fail" : "record",
+    startedAt,
+    endAt,
+    totalSeconds: Number(savedSession.totalSeconds) || timerTotalSeconds,
+    interruptionCount: getSafeCount(savedSession.interruptionCount),
+    interruptionDuration: Math.max(0, Number(savedSession.interruptionDuration) || 0),
+    hiddenAt: Number(savedSession.hiddenAt) || null,
+    failed: Boolean(savedSession.failed),
+    recorded: false
+  };
+
+  if (strictSession.hiddenAt && Date.now() > strictSession.hiddenAt) {
+    const awayMs = Math.max(0, Date.now() - strictSession.hiddenAt);
+    strictSession.hiddenAt = null;
+    strictSession.interruptionCount += 1;
+    strictSession.interruptionDuration += awayMs;
+    if (strictSession.rule === "fail" && awayMs > STRICT_FAIL_AFTER_MS) {
+      strictSession.failed = true;
+    }
+    saveStrictSession();
+  }
+
+  currentTimerMode = strictSession.mode;
+  timerTotalSeconds = strictSession.totalSeconds;
+  showStrictOverlay();
+  requestWakeLock();
+  updateStrictTimerFromEndAt();
+  timerInterval = setInterval(updateStrictTimerFromEndAt, 1000);
+}
+
+function updateStrictTimerFromEndAt() {
+  if (!strictSession || strictSession.recorded) {
+    return;
+  }
+
+  const remainingMs = strictSession.endAt - Date.now();
+  timerSeconds = Math.max(0, Math.ceil(remainingMs / 1000));
+  updateTimerDisplay();
+  renderStrictOverlay();
+
+  if (remainingMs <= 0) {
+    finishStrictPomodoro(strictSession.failed ? "failed" : "completed");
+  }
+}
+
+function finishStrictPomodoro(result) {
+  if (!strictSession || strictSession.recorded) {
+    return;
+  }
+
+  strictSession.recorded = true;
+  const completed = result === "completed" && !strictSession.failed;
+  const finishedAt = completed ? strictSession.endAt : Date.now();
+  const record = addPomodoroRecord(strictSession.mode, {
+    id: strictSession.id,
+    finishedAt: new Date(finishedAt).toISOString(),
+    startedAt: new Date(strictSession.startedAt).toISOString(),
+    strictMode: true,
+    task: strictSession.task,
+    interruptionCount: strictSession.interruptionCount,
+    interruptionDuration: Math.round(strictSession.interruptionDuration / 1000),
+    result: completed ? "completed" : "failed"
+  });
+
+  clearInterval(timerInterval);
+  timerInterval = null;
+  localStorage.removeItem(STORAGE_KEYS.strictPomodoroSession);
+  releaseWakeLock();
+  exitStrictFullscreen();
+  hideStrictOverlay();
+  playPomodoroReminder(completed);
+  strictSession = null;
+  switchTimerMode("focus");
+
+  if (record?.result === "completed") {
+    alert("严格专注完成，已经记录本轮专注。");
+  } else {
+    alert("本轮严格专注已结束，记录为失败，不计入完成统计。");
+  }
+}
+
+function showStrictOverlay() {
+  strictFocusOverlay.hidden = false;
+  document.body.classList.add("strict-focus-active");
+  startTimer.hidden = true;
+  pauseTimer.hidden = true;
+  resetTimer.hidden = true;
+  focusMode.hidden = true;
+  breakMode.hidden = true;
+  renderStrictOverlay();
+}
+
+function hideStrictOverlay() {
+  strictFocusOverlay.hidden = true;
+  document.body.classList.remove("strict-focus-active");
+  startTimer.hidden = false;
+  pauseTimer.hidden = false;
+  resetTimer.hidden = false;
+  focusMode.hidden = false;
+  breakMode.hidden = false;
+}
+
+function renderStrictOverlay() {
+  if (!strictSession) {
+    return;
+  }
+
+  strictOverlayTask.textContent = strictSession.task;
+  strictOverlayEnd.textContent = formatLocalTime(new Date(strictSession.endAt));
+  strictOverlayInterruptions.textContent = strictSession.interruptionCount;
+  strictOverlayAway.textContent = formatDuration(Math.round(strictSession.interruptionDuration / 1000));
+  strictOverlayStatus.textContent = strictSession.failed
+    ? "本轮已标记为失败，计时会继续到结束，但不会计入完成统计。"
+    : "请留在当前页面直到本轮结束。";
+}
+
+function saveStrictSession() {
+  if (!strictSession) {
+    return;
+  }
+
+  localStorage.setItem(STORAGE_KEYS.strictPomodoroSession, JSON.stringify(strictSession));
+}
+
+async function requestStrictFullscreen() {
+  const target = document.documentElement;
+  if (!target.requestFullscreen) {
+    return;
+  }
+
+  try {
+    await target.requestFullscreen();
+  } catch (error) {
+    console.info("严格专注全屏请求未成功，继续使用页面覆盖层。");
+  }
+}
+
+async function exitStrictFullscreen() {
+  if (!document.fullscreenElement || !document.exitFullscreen) {
+    return;
+  }
+
+  try {
+    await document.exitFullscreen();
+  } catch (error) {
+    console.info("退出全屏未成功，浏览器可能已自行退出。");
+  }
+}
+
+async function requestWakeLock() {
+  if (!("wakeLock" in navigator) || wakeLock || !strictSession) {
+    return;
+  }
+
+  try {
+    wakeLock = await navigator.wakeLock.request("screen");
+    wakeLock.addEventListener("release", () => {
+      wakeLock = null;
+    });
+  } catch (error) {
+    console.info("当前浏览器未授予屏幕常亮，计时仍会继续。");
+  }
+}
+
+async function releaseWakeLock() {
+  if (!wakeLock) {
+    return;
+  }
+
+  try {
+    await wakeLock.release();
+  } catch (error) {
+    console.info("屏幕常亮释放失败，浏览器会自行清理。");
+  } finally {
+    wakeLock = null;
+  }
+}
+
+function handleStrictVisibilityChange() {
+  if (!strictSession || strictSession.recorded) {
+    return;
+  }
+
+  if (document.hidden) {
+    strictSession.hiddenAt = Date.now();
+    saveStrictSession();
+    return;
+  }
+
+  requestWakeLock();
+  if (!strictSession.hiddenAt) {
+    updateStrictTimerFromEndAt();
+    return;
+  }
+
+  const awayMs = Math.max(0, Date.now() - strictSession.hiddenAt);
+  strictSession.hiddenAt = null;
+  strictSession.interruptionCount += 1;
+  strictSession.interruptionDuration += awayMs;
+
+  if (strictSession.rule === "fail" && awayMs > STRICT_FAIL_AFTER_MS) {
+    strictSession.failed = true;
+  }
+
+  saveStrictSession();
+  renderStrictOverlay();
+  updateStrictTimerFromEndAt();
+}
+
+function handleStrictBeforeUnload(event) {
+  if (!strictSession || strictSession.recorded) {
+    return;
+  }
+
+  // beforeunload 在手机端并不可靠；这里只给电脑浏览器一个退出确认，不尝试阻止系统主页键、应用切换或强制关闭。
+  event.preventDefault();
+  event.returnValue = "";
+}
+
+function startStrictEndHold() {
+  if (!strictSession) {
+    return;
+  }
+
+  strictHoldStartedAt = Date.now();
+  strictOverlayStatus.textContent = "继续按住，满 3 秒后将提前结束并记为失败。";
+  clearTimeout(strictHoldTimer);
+  strictHoldTimer = setTimeout(() => {
+    finishStrictPomodoro("failed");
+  }, STRICT_HOLD_MS);
+}
+
+function cancelStrictEndHold() {
+  clearTimeout(strictHoldTimer);
+  strictHoldTimer = null;
+  strictHoldStartedAt = 0;
+  if (strictSession) {
+    renderStrictOverlay();
+  }
+}
+
+function playPomodoroReminder(completed) {
+  playLocalBeep();
+
+  if ("vibrate" in navigator) {
+    navigator.vibrate(completed ? [180, 80, 180] : [280]);
+  }
+
+  if ("Notification" in window && Notification.permission === "granted") {
+    new Notification(completed ? "严格专注完成" : "严格专注结束", {
+      body: completed ? "本轮专注已完成。" : "本轮记录为失败，未计入统计。"
+    });
+  }
+}
+
+function requestNotificationPermissionOnce() {
+  if (!("Notification" in window) || Notification.permission !== "default") {
+    return;
+  }
+
+  if (localStorage.getItem(STORAGE_KEYS.notificationAsked) === "yes") {
+    return;
+  }
+
+  localStorage.setItem(STORAGE_KEYS.notificationAsked, "yes");
+  Notification.requestPermission().catch(() => {
+    console.info("通知权限请求未完成，番茄钟计时不受影响。");
+  });
+}
+
+function playLocalBeep() {
+  const AudioContext = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContext) {
+    return;
+  }
+
+  try {
+    const audioContext = new AudioContext();
+    const oscillator = audioContext.createOscillator();
+    const gainNode = audioContext.createGain();
+    oscillator.type = "sine";
+    oscillator.frequency.value = 880;
+    gainNode.gain.setValueAtTime(0.001, audioContext.currentTime);
+    gainNode.gain.exponentialRampToValueAtTime(0.2, audioContext.currentTime + 0.02);
+    gainNode.gain.exponentialRampToValueAtTime(0.001, audioContext.currentTime + 0.45);
+    oscillator.connect(gainNode);
+    gainNode.connect(audioContext.destination);
+    oscillator.start();
+    oscillator.stop(audioContext.currentTime + 0.5);
+  } catch (error) {
+    console.info("提示音播放失败，可能被浏览器限制。");
+  }
+}
+
+function formatLocalTime(date) {
+  return `${date.getHours().toString().padStart(2, "0")}:${date.getMinutes().toString().padStart(2, "0")}`;
+}
+
+function formatDuration(totalSeconds) {
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  if (minutes <= 0) {
+    return `${seconds} 秒`;
+  }
+  return `${minutes} 分 ${seconds} 秒`;
 }
 
 function loadNote() {
@@ -1184,12 +1592,19 @@ function normalizeHistoryTodo(todo) {
 
 function normalizeHistoryPomodoro(record) {
   const safeRecord = record && typeof record === "object" ? record : {};
+  const result = safeRecord.result === "failed" ? "failed" : "completed";
 
   return {
     id: Number(safeRecord.id) || Date.now() + Math.random(),
     mode: safeRecord.mode === "break" ? "break" : "focus",
     minutes: Number(safeRecord.minutes) || 25,
-    finishedAt: typeof safeRecord.finishedAt === "string" ? safeRecord.finishedAt : new Date().toISOString()
+    finishedAt: typeof safeRecord.finishedAt === "string" ? safeRecord.finishedAt : new Date().toISOString(),
+    startedAt: typeof safeRecord.startedAt === "string" ? safeRecord.startedAt : "",
+    strictMode: Boolean(safeRecord.strictMode),
+    task: limitText(safeRecord.task, 40),
+    interruptionCount: getSafeCount(safeRecord.interruptionCount),
+    interruptionDuration: Math.max(0, Number(safeRecord.interruptionDuration) || 0),
+    result
   };
 }
 
@@ -1233,7 +1648,7 @@ function buildDailyHistoryFromData(sourceTodos, sourcePomodoroRecords, sourceHab
   });
 
   sourcePomodoroRecords.forEach((record) => {
-    if (record.mode === "focus") {
+    if (record.mode === "focus" && record.result === "completed") {
       const date = getDateKeyFromIso(record.finishedAt);
       if (date) {
         addPomodoroToHistoryObject(rebuiltHistory, date, record);
@@ -1304,13 +1719,23 @@ function addPomodoroToHistoryObject(history, date, record) {
     return;
   }
 
+  if (record.result && record.result !== "completed") {
+    return;
+  }
+
   history[date] = history[date] || { todos: [], pomodoros: [], habits: [], review: null };
   history[date].pomodoros = (history[date].pomodoros || []).filter((item) => item.id !== record.id);
   history[date].pomodoros.push({
     id: record.id,
     mode: record.mode,
     minutes: record.minutes,
-    finishedAt: record.finishedAt
+    finishedAt: record.finishedAt,
+    startedAt: record.startedAt || "",
+    strictMode: Boolean(record.strictMode),
+    task: record.task || "",
+    interruptionCount: getSafeCount(record.interruptionCount),
+    interruptionDuration: Math.max(0, Number(record.interruptionDuration) || 0),
+    result: record.result || "completed"
   });
   history[date].todos = history[date].todos || [];
   history[date].habits = history[date].habits || [];
@@ -1386,7 +1811,7 @@ function buildWeeklyStatsFromDailyHistory(history) {
     const day = history[date] || {};
     stats[date] = {
       todos: (day.todos || []).length,
-      pomodoros: (day.pomodoros || []).filter((record) => record.mode === "focus").length,
+      pomodoros: (day.pomodoros || []).filter((record) => record.mode === "focus" && record.result !== "failed").length,
       habits: (day.habits || []).length
     };
   });
@@ -1441,7 +1866,7 @@ function renderCalendar() {
 function renderSelectedDayDetail() {
   const history = getHistoryForDate(selectedCalendarDate);
   const todosDone = history.todos || [];
-  const pomodorosDone = (history.pomodoros || []).filter((record) => record.mode === "focus");
+  const pomodorosDone = (history.pomodoros || []).filter((record) => record.mode === "focus" && record.result !== "failed");
   const habitsDone = history.habits || [];
   const review = normalizeReview(history.review);
 
@@ -1550,7 +1975,7 @@ function getMonthData(monthDate) {
       date,
       dateKey,
       todos: history.todos || [],
-      pomodoros: (history.pomodoros || []).filter((record) => record.mode === "focus"),
+      pomodoros: (history.pomodoros || []).filter((record) => record.mode === "focus" && record.result !== "failed"),
       habits: history.habits || [],
       review: normalizeReview(history.review)
     });
@@ -1876,13 +2301,13 @@ function getBarHeight(value, maxValue) {
   return Math.max(10, Math.round((value / maxValue) * 100));
 }
 
-function loadPomodoroRecords() {
+function legacyLoadPomodoroRecords() {
   // 番茄钟记录只在倒计时自然结束时新增，导出时也会一起备份
   pomodoroRecords = normalizePomodoroRecords(getJsonFromStorage(STORAGE_KEYS.pomodoroRecords, []));
   renderDataSummary();
 }
 
-function addPomodoroRecord(mode) {
+function legacyAddPomodoroRecord(mode) {
   const finishedAt = new Date().toISOString();
   const record = {
     id: Date.now(),
@@ -1899,12 +2324,60 @@ function addPomodoroRecord(mode) {
   renderDataSummary();
 }
 
-function renderDataSummary() {
+function legacyRenderDataSummary() {
   const focusCount = pomodoroRecords.filter((record) => record.mode === "focus").length;
   const breakCount = pomodoroRecords.filter((record) => record.mode === "break").length;
 
   dataSummary.textContent = pomodoroRecords.length
     ? `已记录 ${focusCount} 次专注、${breakCount} 次休息；当前有 ${habits.length} 个习惯。`
+    : `暂无番茄钟记录；当前有 ${habits.length} 个习惯。`;
+}
+
+// 这里重新声明番茄钟记录相关函数，集中补上严格模式字段和完成去重逻辑。
+function loadPomodoroRecords() {
+  // 番茄钟记录会在倒计时自然结束或严格模式结束时写入，导出时也会一起备份。
+  pomodoroRecords = normalizePomodoroRecords(getJsonFromStorage(STORAGE_KEYS.pomodoroRecords, []));
+  renderDataSummary();
+}
+
+function addPomodoroRecord(mode, details = {}) {
+  const finishedAt = details.finishedAt || new Date().toISOString();
+  const record = {
+    id: Number(details.id) || Date.now(),
+    mode,
+    minutes: timerTotalSeconds / 60,
+    finishedAt,
+    startedAt: details.startedAt || "",
+    strictMode: Boolean(details.strictMode),
+    task: limitText(details.task, 40),
+    interruptionCount: getSafeCount(details.interruptionCount),
+    interruptionDuration: Math.max(0, Number(details.interruptionDuration) || 0),
+    result: details.result === "failed" ? "failed" : "completed"
+  };
+
+  // 使用固定 id 去重，避免刷新、Service Worker 更新或快速触发导致同一轮被重复写入。
+  const existingRecord = pomodoroRecords.find((item) => item.id === record.id);
+  if (existingRecord) {
+    return existingRecord;
+  }
+
+  pomodoroRecords.unshift(record);
+  localStorage.setItem(STORAGE_KEYS.pomodoroRecords, JSON.stringify(pomodoroRecords));
+  if (mode === "focus" && record.result === "completed") {
+    const historyDate = getDateKeyFromIso(record.finishedAt) || getTodayKey();
+    addPomodoroToHistory(historyDate, record);
+  }
+  renderDataSummary();
+  return record;
+}
+
+function renderDataSummary() {
+  const focusCount = pomodoroRecords.filter((record) => record.mode === "focus" && record.result !== "failed").length;
+  const breakCount = pomodoroRecords.filter((record) => record.mode === "break" && record.result !== "failed").length;
+  const failedCount = pomodoroRecords.filter((record) => record.result === "failed").length;
+
+  dataSummary.textContent = pomodoroRecords.length
+    ? `已记录 ${focusCount} 次专注、${breakCount} 次休息、${failedCount} 次失败；当前有 ${habits.length} 个习惯。`
     : `暂无番茄钟记录；当前有 ${habits.length} 个习惯。`;
 }
 
@@ -2095,7 +2568,7 @@ function buildStatsFromImportedData(importedTodos, importedPomodoroRecords, impo
   });
 
   importedPomodoroRecords.forEach((record) => {
-    if (record.mode === "focus" && record.finishedAt) {
+    if (record.mode === "focus" && record.result === "completed" && record.finishedAt) {
       const date = getDateKeyFromIso(record.finishedAt);
       if (date) {
         addToStatsObject(rebuiltStats, date, "pomodoros", 1);
@@ -2122,7 +2595,7 @@ function buildDailyHistoryFromImportedData(importedTodos, importedPomodoroRecord
   });
 
   importedPomodoroRecords.forEach((record) => {
-    if (record.mode === "focus") {
+    if (record.mode === "focus" && record.result === "completed") {
       const date = getDateKeyFromIso(record.finishedAt);
       if (date) {
         addPomodoroToHistoryObject(rebuiltHistory, date, record);
@@ -2162,7 +2635,8 @@ function buildDailyHistoryFromWeeklyStats(stats) {
         id: Date.now() + Math.random(),
         mode: "focus",
         minutes: 25,
-        finishedAt: `${date}T00:00:00`
+        finishedAt: `${date}T00:00:00`,
+        result: "completed"
       });
     }
 
@@ -2197,6 +2671,7 @@ function saveImportedData(importedData) {
   localStorage.setItem(STORAGE_KEYS.weeklyStats, JSON.stringify(importedData.weeklyStats));
   localStorage.setItem(STORAGE_KEYS.dailyHistory, JSON.stringify(importedData.dailyHistory));
   localStorage.setItem(STORAGE_KEYS.layoutSettings, JSON.stringify(importedData.layoutSettings));
+  localStorage.removeItem(STORAGE_KEYS.strictPomodoroSession);
 
   if (importedData.countdown) {
     localStorage.setItem(STORAGE_KEYS.countdown, JSON.stringify(importedData.countdown));
